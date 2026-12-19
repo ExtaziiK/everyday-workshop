@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Everyday Workshop</title>
+    <meta name="claude:search" content="The home page of a small collection of web apps. It introduces the first app, IRL Character, which turns real-life stats into a 3D game character, with a picture of the character and a button to open it. Cobalt and chalk colours with a coral accent. Also called a project index or app launcher." />
+    <meta name="description" content="Small web apps for everyday life. First up: IRL Character, your real stats as a 3D character." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700&family=Barlow:wght@400;600&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --stage: light-dark(#2b44d4, #121a55);
+        --bg: light-dark(#f4f2ec, #0d1130);
+        --panel: light-dark(#ffffff, #171c42);
+        --ink: light-dark(#14172a, #eef0fa);
+        --muted: light-dark(#5a6078, #a8b0cf);
+        --accent: #ff6b3d;
+      }
+      :root[data-theme='light'] {
+        color-scheme: light;
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 17px/1.55 Barlow, system-ui, sans-serif;
+        overflow-x: clip;
+      }
+      h1,
+      h2 {
+        font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+        font-weight: 700;
+        line-height: 1.05;
+        margin: 0;
+      }
+      header {
+        background: var(--stage);
+        color: #fff;
+      }
+      .wrap {
+        max-width: 1240px;
+        margin: 0 auto;
+        padding: 0 max(16px, 3vw);
+      }
+      .top {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 32px;
+        align-items: center;
+        padding-top: 48px;
+      }
+      header h1 {
+        font-size: clamp(44px, 6vw, 76px);
+      }
+      .lede {
+        font-size: 19px;
+        max-width: 34ch;
+        margin: 16px 0 28px;
+        opacity: 0.92;
+      }
+      .open {
+        display: inline-flex;
+        align-items: center;
+        min-height: 48px;
+        padding: 0 24px;
+        border-radius: 999px;
+        background: var(--accent);
+        color: #14172a;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      .open:focus-visible,
+      a:focus-visible {
+        outline: 3px solid #fff;
+        outline-offset: 3px;
+      }
+      figure {
+        margin: 0;
+        align-self: end;
+      }
+      figure img {
+        display: block;
+        width: 100%;
+        max-width: 520px;
+        margin-left: auto;
+        height: auto;
+        border-radius: 24px 24px 0 0;
+      }
+      main.wrap {
+        padding-top: 48px;
+        padding-bottom: 56px;
+      }
+      main h2 {
+        font-size: 36px;
+        margin-bottom: 18px;
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 14px;
+      }
+      .card {
+        background: var(--panel);
+        border-radius: 18px;
+        padding: 18px 20px;
+      }
+      .card strong {
+        display: block;
+        font-size: 18px;
+        margin-bottom: 4px;
+      }
+      .card p {
+        margin: 0;
+        color: var(--muted);
+      }
+      footer.wrap {
+        color: var(--muted);
+        font-size: 15px;
+        padding-bottom: 40px;
+      }
+      footer a {
+        color: inherit;
+      }
+      @media (max-width: 760px) {
+        .top {
+          grid-template-columns: minmax(0, 1fr);
+          padding-top: 32px;
+        }
+        figure img {
+          margin: 0 auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="wrap top">
+        <div>
+          <h1>Your real stats, as a 3D character</h1>
+          <p class="lede">IRL Character turns your lifts, race times, degrees, certificates and languages into a character that levels up with you.</p>
+          <a class="open" href="./irl-character/">Open IRL Character</a>
+        </div>
+        <figure>
+          <img src="./assets/irl-character.jpg" width="1000" height="1152" alt="A level 47 character called Iron Scholar standing on a pedestal, wearing a graduation cap, with language tags above the head and certificate badges beside the body." />
+        </figure>
+      </div>
+    </header>
+    <main class="wrap">
+      <h2>What shapes your character</h2>
+      <div class="cards">
+        <div class="card"><strong>Body</strong><p>Height, weight and body fat set the figure's proportions, so a 2 m rower and a 1.6 m climber look different.</p></div>
+        <div class="card"><strong>Strength and sport</strong><p>Lifts are scored against body weight. Running, swimming, rowing and cycling are age-graded; climbing, golf and tennis use their own ratings.</p></div>
+        <div class="card"><strong>Mind</strong><p>Degrees, certificates and languages, with diminishing returns so a few hard certificates beat a pile of easy ones.</p></div>
+        <div class="card"><strong>You vs the world</strong><p>Height, education, languages and race times are compared with published figures from height surveys, the OECD and Eurostat, with sources.</p></div>
+      </div>
+    </main>
+    <footer class="wrap">Everyday Workshop: small apps for everyday life. Everything runs in your browser; nothing you type is uploaded.</footer>
+  </body>
+</html>

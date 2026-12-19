@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  irl-character:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/irl-character
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/irl-character/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
