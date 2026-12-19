@@ -2,6 +2,8 @@
 
 Your real-life stats as a 3D game character. Enter your body measurements, lifts, sport results, degrees, certificates and languages. The figure reshapes as you type, and your level, class and attributes update.
 
+Try it: https://extaziik.github.io/everyday-workshop/irl-character/
+
 ![The example character, a level 47 Iron Scholar](../../assets/irl-character.jpg)
 
 ## What it scores

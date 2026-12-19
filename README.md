@@ -2,9 +2,11 @@
 
 Small web apps for everyday life. Each app lives in its own folder under `apps/`, and the site home page is `index.html`.
 
-| App | What it does |
-| --- | --- |
-| [IRL Character](apps/irl-character) | Turns your real stats (body, lifts, sport results, degrees, certificates, languages) into a 3D character that levels up, and compares you with published world statistics. |
+Live site: https://extaziik.github.io/everyday-workshop/
+
+| App | What it does | Open it |
+| --- | --- | --- |
+| [IRL Character](apps/irl-character) | Turns your real stats (body, lifts, sport results, degrees, certificates, languages) into a 3D character that levels up, and compares you with published world statistics. | [extaziik.github.io/everyday-workshop/irl-character](https://extaziik.github.io/everyday-workshop/irl-character/) |
 
 ## Publishing
 
@@ -13,6 +15,6 @@ Small web apps for everyday life. Each app lives in its own folder under `apps/`
 - `/` is the home page.
 - `/irl-character/` is IRL Character.
 
-To turn it on, open the repository's **Settings → Pages** and set **Source** to **GitHub Actions**.
+This needs **Settings → Pages → Source** set to **GitHub Actions**, with `main` as the default branch (it is).
 
 `.github/workflows/ci.yml` runs the tests and a build on every push and pull request.
