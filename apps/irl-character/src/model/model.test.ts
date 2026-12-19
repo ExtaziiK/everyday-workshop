@@ -1,208 +1,390 @@
 import { describe, expect, it } from 'vitest';
-import { bodyMetrics, navyBodyFat } from './body';
-import { compare, normalCdf } from './compare';
-import { EVENT_BY_KEY, ageFactorEndurance, ageGrade, gradeBand, scoreEvent } from './events';
-import { BLANK, EXAMPLE, normalizeProfile } from './example';
-import { expertiseScore, languageScore } from './mind';
-import { classTitle, scoreProfile } from './scoring';
-import { dots, scoreLift } from './strength';
-import type { Cert, Profile } from './types';
-import { formatTime, parseTime } from './util';
+import { lognormal, normal, point, probit, scoreFromShare, standing, countStanding, formatTop, upper, lower } from './stats';
+import { METRICS, METRIC_BY_KEY, BAND_WEIGHTS, effectiveRatio, navyBodyFat, rankMetric } from './metrics';
+import { CATEGORY_WEIGHTS, categoryScore, overallScore, scoreProfile, subScore } from './scoring';
+import { TIERS, tierIndexForLevel } from './tiers';
+import { DEFAULT_LOOK, EXAMPLE, LIMITS, blankProfile, migrateV1, nearestSkin, normalizeProfile } from './profile';
+import { decodeShare, encodeShare } from './share';
+import type { Profile } from './types';
+import { ARMORS, WEAPONS, resolveArmor, resolveWeapon, tierIndex } from '../sprite/gear';
+import { EYE_STYLES, HAIR_STYLES, SUIT_STYLES } from '../sprite/art';
+import { EYE_COLORS, HAIR_COLORS, SKINS, SUIT_COLORS } from '../sprite/palette';
+import { renderSprite } from '../sprite/render';
+import { H, W } from '../sprite/layer';
 
-const cert = (tier: Cert['tier'], i: number): Cert => ({ id: `c${i}`, name: `Cert ${i}`, tier, domain: 'cloud' });
+const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
+const withBody = (body: Partial<Profile['body']>, base: Profile = EXAMPLE): Profile => ({ ...clone(base), body: { ...clone(base.body), ...body } });
+const withSpirit = (spirit: Partial<Profile['spirit']>, base: Profile = EXAMPLE): Profile => ({ ...clone(base), spirit: { ...clone(base.spirit), ...spirit } });
+const top = (p: Profile, key: string, scope: 'world' | 'age' = 'world') => scoreProfile(p, scope).metrics[key]?.top;
 
-describe('time parsing', () => {
-  it('reads h:mm:ss, m:ss and seconds', () => {
-    expect(parseTime('2:59:30')).toBe(10770);
-    expect(parseTime('44:10')).toBe(2650);
-    expect(parseTime('12,34')).toBeCloseTo(12.34);
-    expect(parseTime('abc')).toBeNull();
-    expect(parseTime('1::2')).toBeNull();
+describe('stats', () => {
+  it('normal tails and probit agree', () => {
+    expect(upper(0)).toBeCloseTo(0.5, 7);
+    expect(upper(1.959964)).toBeCloseTo(0.025, 5);
+    expect(lower(-1)).toBeCloseTo(0.158655, 5);
+    for (const p of [0.001, 0.02, 0.3, 0.5, 0.77, 0.999]) expect(lower(probit(p))).toBeCloseTo(p, 6);
   });
-  it('formats back', () => {
-    expect(formatTime(10770)).toBe('2:59:30');
-    expect(formatTime(2650)).toBe('44:10');
-    expect(formatTime(9.58)).toBe('9.58');
+
+  it('standing counts ties and both directions', () => {
+    const d = [normal(100, 15)];
+    expect(standing(d, 100, 'higher').top).toBeCloseTo(0.5, 6);
+    expect(standing(d, 130, 'higher').top).toBeCloseTo(0.02275, 4);
+    expect(standing(d, 70, 'lower').top).toBeCloseTo(0.02275, 4);
+    const withNone = [point(0, 0.4), lognormal(10, 0.5, 0.6)];
+    const zero = countStanding(withNone, 0);
+    expect(zero.top).toBeCloseTo(1, 6);
+    expect(zero.mid).toBeCloseTo(0.8, 6);
+  });
+
+  it('score is 50 at the median and rises with rarer results', () => {
+    expect(scoreFromShare(0.5)).toBeCloseTo(50, 6);
+    expect(scoreFromShare(0.16)).toBeGreaterThan(62);
+    expect(scoreFromShare(0.001)).toBeGreaterThan(scoreFromShare(0.01));
+    expect(scoreFromShare(0)).toBeLessThanOrEqual(100);
+    expect(scoreFromShare(1)).toBeGreaterThanOrEqual(0);
+  });
+
+  it('formats the top share without false precision', () => {
+    expect(formatTop(0.5)).toBe('Top 50%');
+    expect(formatTop(1)).toBe('Top 100%');
+    expect(formatTop(0.0146)).toBe('Top 1%');
+    expect(formatTop(0.0099)).toBe('Top 1%');
+    expect(formatTop(0.004)).toBe('Top 0.4%');
+    expect(formatTop(0.00095)).toBe('Top 0.1%');
+    expect(formatTop(0.00045)).toBe('Top 0.04%');
+    expect(formatTop(0.0000001)).toBe('Top 0.01%');
+    expect(formatTop(Number.NaN)).toBe('');
   });
 });
 
-describe('body', () => {
-  it('matches the US Navy formula', () => {
-    expect(navyBodyFat('male', 180, 85, 38)).toBeCloseTo(16.1, 1);
-    expect(navyBodyFat('female', 165, 70, 32)).toBeNull();
+describe('metrics', () => {
+  it('band weights add up to one', () => {
+    expect(BAND_WEIGHTS.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 6);
   });
-  it('falls back to a BMI estimate', () => {
-    const m = bodyMetrics({ ...BLANK, heightCm: 175, weightKg: 75, age: 30 });
-    expect(m.bodyFatSource).toBe('bmi');
-    expect(m.bodyFat).toBeGreaterThan(10);
-    expect(m.bodyFat).toBeLessThan(25);
-  });
-  it('normalises fat-free mass index to 1.80 m', () => {
-    const m = bodyMetrics({ ...BLANK, heightCm: 180, weightKg: 80, bodyFatMode: 'known', bodyFatPct: 10 });
-    expect(m.ffmi).toBeCloseTo(72 / 3.24, 2);
-  });
-});
 
-describe('strength', () => {
-  it('computes DOTS', () => {
-    expect(dots(600, 83, 'male')).toBeCloseTo(405, 0);
+  it('every metric has a method note with a source', () => {
+    for (const m of METRICS) {
+      expect(m.method.population.length, m.key).toBeGreaterThan(3);
+      expect(m.method.model.length, m.key).toBeGreaterThan(10);
+      expect(m.method.sources.length, m.key).toBeGreaterThan(0);
+    }
   });
-  it('scores a body-weight bench as intermediate for a man', () => {
-    const r = scoreLift('bench', 80, 80, 'male', 30)!;
-    expect(r.tier).toBe('Intermediate');
-    expect(r.score).toBeCloseTo(40, 0);
-  });
-  it('is fair across body weights', () => {
-    const light = scoreLift('bench', 70, 70, 'male', 30)!;
-    const heavy = scoreLift('bench', 110, 110, 'male', 30)!;
-    expect(heavy.score).toBeGreaterThan(light.score);
-    expect(heavy.score - light.score).toBeLessThan(15);
-  });
-  it('credits older lifters', () => {
-    expect(scoreLift('deadlift', 150, 80, 'male', 60)!.score).toBeGreaterThan(scoreLift('deadlift', 150, 80, 'male', 30)!.score);
-  });
-});
 
-describe('sports', () => {
-  it('age-grades a sub-3 marathon as local class', () => {
-    const ag = ageGrade(EVENT_BY_KEY.runMarathon, 3 * 3600, 'male', 30, 75)!;
-    expect(ag).toBeCloseTo(0.67, 2);
-    expect(gradeBand(ag)).toBe('Local class');
+  it('heavier lifts rank higher, scaled for body weight', () => {
+    const tops = [60, 100, 140].map((kg) => top(withBody({ bench: kg }), 'bench')!);
+    expect(tops[0]).toBeGreaterThan(tops[1]);
+    expect(tops[1]).toBeGreaterThan(tops[2]);
+    // The same weight means more for a lighter lifter...
+    expect(effectiveRatio(100, 60, 'male')).toBeGreaterThan(effectiveRatio(100, 80, 'male'));
+    // ...but the same body-weight multiple means more for a heavier one (strength grows with weight^(2/3)).
+    expect(effectiveRatio(80, 60, 'male')).toBeLessThan(effectiveRatio(106.7, 80, 'male'));
+    expect(effectiveRatio(80, 80, 'male')).toBeCloseTo(1, 9);
   });
-  it('gives older runners credit', () => {
-    expect(ageFactorEndurance(25)).toBe(1);
-    expect(ageFactorEndurance(50)).toBeLessThan(0.92);
-    const young = scoreEvent(EVENT_BY_KEY.run10k, 45 * 60, 'female', 28, 60)!;
-    const older = scoreEvent(EVENT_BY_KEY.run10k, 45 * 60, 'female', 55, 60)!;
-    expect(older.score).toBeGreaterThan(young.score);
-  });
-  it('scores FTP by watts per kilo', () => {
-    const r = scoreEvent(EVENT_BY_KEY.ftp, 320, 'male', 30, 80)!;
-    expect(r.ageGrade).toBeCloseTo(4 / 6.4, 3);
-  });
-  it('scores climbing grades with a women’s adjustment', () => {
-    const m = scoreEvent(EVENT_BY_KEY.boulder, 6, 'male', 30, 70)!;
-    const w = scoreEvent(EVENT_BY_KEY.boulder, 6, 'female', 30, 60)!;
-    expect(w.score).toBeGreaterThan(m.score);
-  });
-  it('treats a lower golf handicap as better', () => {
-    expect(scoreEvent(EVENT_BY_KEY.golf, 5, 'male', 40, 80)!.score).toBeGreaterThan(scoreEvent(EVENT_BY_KEY.golf, 20, 'male', 40, 80)!.score);
-  });
-});
 
-describe('mind', () => {
-  it('stops a pile of entry certificates from beating a few hard ones', () => {
-    const many = expertiseScore(Array.from({ length: 10 }, (_, i) => cert('foundational', i)))!;
-    const few = expertiseScore([0, 1, 2].map((i) => cert('professional', i)))!;
-    expect(few).toBeGreaterThan(many);
-    expect(expertiseScore([])).toBeNull();
+  it('faster races rank higher', () => {
+    const tops = [30 * 60, 24 * 60, 18 * 60].map((s) => top(withBody({ run5k: s }), 'run5k')!);
+    expect(tops[0]).toBeGreaterThan(tops[1]);
+    expect(tops[1]).toBeGreaterThan(tops[2]);
+    expect(tops[2]).toBeLessThan(0.01);
   });
-  it('rewards more languages, with diminishing returns', () => {
-    const native = { id: 'a', name: 'French', level: 'native' } as const;
-    const c1 = (id: string, name: string) => ({ id, name, level: 'C1' }) as const;
-    const one = languageScore([native])!;
-    const two = languageScore([native, c1('b', 'English')])!;
-    const three = languageScore([native, c1('b', 'English'), c1('c', 'Spanish')])!;
-    expect(two).toBeGreaterThan(one);
-    expect(three - two).toBeLessThan(two - one);
-  });
-});
 
-describe('sheet', () => {
-  it('scores the example character', () => {
+  it('a sub-3-hour marathon is rare', () => {
+    expect(top(withBody({ runMarathon: 2 * 3600 + 59 * 60 }), 'runMarathon')!).toBeLessThan(0.002);
+  });
+
+  it('counts rank higher with more reps, books and languages', () => {
+    const push = [5, 20, 50].map((n) => top(withBody({ pushups: n }), 'pushups')!);
+    expect(push[0]).toBeGreaterThan(push[1]);
+    expect(push[1]).toBeGreaterThan(push[2]);
+    const books = [0, 5, 50].map((n) => top(withSpirit({ books: n }), 'books')!);
+    expect(books[0]).toBeCloseTo(1, 6);
+    expect(books[1]).toBeGreaterThan(books[2]);
+    const langs = (levels: Array<'native' | 'C1' | 'B1'>) => top(withSpirit({ languages: levels.map((level, i) => ({ id: `l${i}`, name: `L${i}`, level })) }), 'languages')!;
+    expect(langs(['native'])).toBeCloseTo(1, 6);
+    expect(langs(['native', 'C1'])).toBeGreaterThan(langs(['native', 'C1', 'C1']));
+  });
+
+  it('chess ratings convert between sites in the right direction', () => {
+    const at = (chessRating: number, chessPlatform: Profile['spirit']['chessPlatform']) => top(withSpirit({ chessRating, chessPlatform }), 'chess')!;
+    expect(at(1500, 'lichess-rapid')).toBeGreaterThan(at(1500, 'chesscom-rapid'));
+    expect(at(800, 'chesscom-rapid')).toBeGreaterThan(at(1800, 'chesscom-rapid'));
+  });
+
+  it('a median result sits near the middle of its own age group', () => {
+    const p = withBody({ grip: 40 }, { ...clone(EXAMPLE), age: 35 });
+    expect(top(p, 'grip', 'age')!).toBeCloseTo(0.5, 2);
+    const v = withBody({ vo2max: 42.4 }, { ...clone(EXAMPLE), age: 35 });
+    expect(top(v, 'vo2max', 'age')!).toBeCloseTo(0.5, 2);
+  });
+
+  it('body fat needs a measurement, and leaner ranks higher', () => {
+    const none = withBody({ bodyFatMode: 'none', bodyFatPct: undefined });
+    expect(scoreProfile(none).metrics.bodyFat).toBeUndefined();
+    expect(scoreProfile(none).metrics.ffmi).toBeUndefined();
+    expect(top(withBody({ bodyFatPct: 12 }), 'bodyFat')!).toBeLessThan(top(withBody({ bodyFatPct: 25 }), 'bodyFat')!);
+    const navy = navyBodyFat('male', 180, 85, 38);
+    expect(navy).not.toBeNull();
+    expect(navy!).toBeGreaterThan(10);
+    expect(navy!).toBeLessThan(25);
+  });
+
+  it('height is shown but not scored', () => {
     const s = scoreProfile(EXAMPLE);
-    expect(s.level).toBeGreaterThan(30);
-    expect(s.level).toBeLessThan(80);
-    expect(s.attributes.find((a) => a.key === 'str')!.score).toBeGreaterThan(40);
-    expect(s.title.split(' ').length).toBeGreaterThanOrEqual(2);
+    expect(s.metrics.height.scored).toBe(false);
+    expect(s.subs.physique.best).not.toBe('height');
+    const tall = scoreProfile({ ...clone(EXAMPLE), heightCm: 200, body: { ...clone(EXAMPLE.body), bodyFatMode: 'none' } });
+    const short = scoreProfile({ ...clone(EXAMPLE), heightCm: 160, body: { ...clone(EXAMPLE.body), bodyFatMode: 'none' } });
+    expect(tall.overall).toBeCloseTo(short.overall, 9);
   });
-  it('gives specialists a fair physique score', () => {
-    const runner: Profile = { ...BLANK, sports: [{ id: 'm', event: 'runMarathon', value: 2 * 3600 + 10 * 60 }] };
-    const s = scoreProfile(runner);
-    expect(s.physique).toBeGreaterThan(55);
-  });
-  it('names the class after the two best attributes', () => {
-    const s = scoreProfile({ ...BLANK, lifts: { bench: 160, squat: 220, deadlift: 260 }, weightKg: 90 });
-    expect(classTitle(s.attributes, BLANK)).toMatch(/Titan$/);
-  });
-  it('always reaches level 1 or more', () => {
-    expect(scoreProfile({ ...BLANK, languages: [] }).level).toBeGreaterThanOrEqual(1);
-  });
-  it('calls a blank character a Wanderer', () => {
-    expect(scoreProfile(BLANK).title).toBe('Wanderer');
+
+  it('world scope mixes the age bands', () => {
+    const m = METRIC_BY_KEY.grip;
+    const young = rankMetric(m, 45, { ...clone(EXAMPLE), age: 25 }, 'age').top;
+    const old = rankMetric(m, 45, { ...clone(EXAMPLE), age: 75 }, 'age').top;
+    const world = rankMetric(m, 45, clone(EXAMPLE), 'world').top;
+    expect(world).toBeLessThan(young);
+    expect(world).toBeGreaterThan(old);
   });
 });
 
-describe('comparisons', () => {
-  it('has a correct normal CDF', () => {
-    expect(normalCdf(0)).toBeCloseTo(0.5, 6);
-    expect(normalCdf(1.96)).toBeCloseTo(0.975, 3);
-    expect(normalCdf(-1)).toBeCloseTo(0.1587, 3);
+describe('scoring', () => {
+  it('weights are complete and ordered', () => {
+    expect(CATEGORY_WEIGHTS.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 6);
+    expect(categoryScore([50, 50, 50, 50, 50])).toBeCloseTo(50, 6);
+    expect(categoryScore([80, null, null, null, null])).toBeCloseTo(80 * CATEGORY_WEIGHTS[0], 6);
   });
-  it('builds world facts for the example', () => {
-    const facts = compare(EXAMPLE, scoreProfile(EXAMPLE));
-    const height = facts.find((f) => f.key === 'height')!;
-    expect(height.headline).toMatch(/Taller than about 9\d% of men/);
-    expect(facts.some((f) => f.key === 'education' && /master's/.test(f.headline))).toBe(true);
+
+  it('a subcategory never scores below its best metric', () => {
+    expect(subScore([])).toBeNull();
+    expect(subScore([70])).toBe(70);
+    expect(subScore([70, 30, 20])).toBe(70);
+    expect(subScore([70, 70, 70])!).toBeGreaterThan(70);
+    expect(subScore([70, 100, 100, 100, 100])!).toBeLessThanOrEqual(100);
+  });
+
+  it('the stronger side counts more', () => {
+    expect(overallScore(80, 40)).toBeCloseTo(64, 6);
+    expect(overallScore(40, 80)).toBeCloseTo(64, 6);
+  });
+
+  it('tiers start at level 1 and climb', () => {
+    expect(TIERS[0].min).toBe(1);
+    for (let i = 1; i < TIERS.length; i++) expect(TIERS[i].min).toBeGreaterThan(TIERS[i - 1].min);
+    expect(tierIndexForLevel(1)).toBe(0);
+    expect(tierIndexForLevel(TIERS[3].min)).toBe(3);
+    expect(tierIndexForLevel(99)).toBe(TIERS.length - 1);
+  });
+
+  it('the example lands in the Expert tier as a Ranger', () => {
+    const s = scoreProfile(EXAMPLE);
+    expect(s.tier.key).toBe('expert');
+    expect(s.level).toBeGreaterThanOrEqual(67);
+    expect(s.level).toBeLessThan(75);
+    expect(s.title.split('-')).toContain('Ranger');
+    expect(s.filled).toBeGreaterThanOrEqual(8);
+  });
+
+  it('a blank character is a level 1 Wanderer', () => {
+    const s = scoreProfile(blankProfile());
+    expect(s.level).toBe(1);
+    expect(s.filled).toBe(0);
+    expect(s.title).toBe('Wanderer');
+    expect(s.body).toBe(0);
+    expect(s.spirit).toBe(0);
   });
 });
 
-describe('build without a measurement', () => {
-  it('does not read a heavy BMI as muscle', () => {
-    const heavy: Profile = { ...BLANK, age: 45, heightCm: 175, weightKg: 118 };
-    const sheet = scoreProfile(heavy);
-    expect(sheet.body.bodyFatSource).toBe('bmi');
-    expect(sheet.attributes.find((a) => a.key === 'bld')!.score!).toBeLessThan(25);
-    expect(sheet.body.muscle).toBeLessThanOrEqual(0.25);
-    expect(sheet.title).not.toMatch(/Colossus|Sculpted/);
+describe('profiles', () => {
+  it('the example and a blank profile survive a round trip unchanged', () => {
+    expect(normalizeProfile(clone(EXAMPLE))).toEqual(EXAMPLE);
+    const blank = blankProfile();
+    expect(normalizeProfile(clone(blank))).toEqual(blank);
   });
 
-  it('rewards measured lean muscle', () => {
-    const lean: Profile = { ...BLANK, heightCm: 180, weightKg: 88, bodyFatMode: 'known', bodyFatPct: 11 };
-    expect(scoreProfile(lean).attributes.find((a) => a.key === 'bld')!.score!).toBeGreaterThan(55);
-  });
-});
-
-describe('saved data', () => {
-  it('normalises partial or bad input', () => {
-    expect(normalizeProfile(null)).toBeNull();
-    const p = normalizeProfile({ heightCm: 190, sex: 'female', skin: 'red' })!;
-    expect(p.heightCm).toBe(190);
-    expect(p.sex).toBe('female');
-    expect(p.skin).toBe(BLANK.skin);
-    expect(p.sports).toEqual([]);
+  it('rejects things that are not profiles', () => {
+    for (const bad of [null, undefined, 3, 'x', [], [EXAMPLE], { v: 3 }, { hello: 1 }]) expect(normalizeProfile(bad)).toBeNull();
   });
 
-  it('drops anything unusable from a hostile share link', () => {
-    const p = normalizeProfile({
-      name: 'x'.repeat(500),
-      age: 'old',
-      heightCm: 9999,
-      lifts: { bench: -5, squat: 'heavy', deadlift: 200, extra: 5 },
-      sports: [{ event: 'teleport', value: 1 }, { event: 'runMarathon', value: 'fast' }, { event: 'boulder', value: 99 }, { event: 'run5k', value: 1200 }, 'junk'],
-      certs: [{ name: '' }, { name: 'Real one', tier: 'mythic', domain: 'magic' }, null],
-      languages: [{ name: 42, level: 'Z9' }],
-      degree: 'wizard',
-      bodyFatMode: 'guess',
-      extraDegrees: 1e9,
-      __proto__: { polluted: true },
-    })!;
+  it('drops hostile or out-of-range values', () => {
+    const raw = {
+      v: 2,
+      name: 'A'.repeat(500) + '\u0007',
+      sex: 'robot',
+      age: 1e9,
+      heightCm: 'tall',
+      weightKg: Number.NaN,
+      look: { skin: 99, hair: '__proto__', hairColor: -1, eyes: 'constructor', eyeColor: 1.5, suit: 'toString', suitColor: '2', build: 'huge', armor: 'hacked', weapon: 'none' },
+      body: { bench: -5, squat: 9999, deadlift: '200', run5k: 60, pushups: 12.6, bodyFatMode: 'magic', bodyFatPct: 2 },
+      spirit: {
+        degree: 'wizard',
+        extraDegrees: 50,
+        certs: [...Array.from({ length: 100 }, (_, i) => ({ id: `c${i}`, name: 'X', tier: 'legendary', domain: 'moon' })), 'oops'],
+        languages: [{ id: '<script>', name: 7, level: 'Z9' }],
+        books: -1,
+        chessPlatform: 'go',
+        chessRating: 99999,
+      },
+    };
+    const p = normalizeProfile(raw)!;
     expect(p.name.length).toBe(40);
-    expect(p.age).toBe(BLANK.age);
-    expect(p.heightCm).toBe(BLANK.heightCm);
-    expect(p.lifts).toEqual({ deadlift: 200 });
-    expect(p.sports.map((s) => s.event)).toEqual(['run5k']);
-    expect(p.certs).toHaveLength(1);
-    expect(p.certs[0]).toMatchObject({ name: 'Real one', tier: 'associate', domain: 'other' });
-    expect(p.languages[0]).toMatchObject({ name: '', level: 'B1' });
-    expect(p.degree).toBe(BLANK.degree);
-    expect(p.bodyFatMode).toBe('estimate');
-    expect(p.extraDegrees).toBe(0);
-    expect(Object.keys(p)).not.toContain('polluted');
-    expect(() => scoreProfile(p)).not.toThrow();
+    expect(p.sex).toBe('male');
+    expect(p.age).toBe(30);
+    expect(p.heightCm).toBe(175);
+    expect(p.weightKg).toBe(75);
+    expect(p.look).toEqual({ ...DEFAULT_LOOK, weapon: 'none' });
+    expect(p.body).toEqual({ bodyFatMode: 'none', pushups: 13 });
+    expect(p.spirit.degree).toBeUndefined();
+    expect(p.spirit.extraDegrees).toBe(0);
+    expect(p.spirit.certs.length).toBe(60);
+    expect(p.spirit.certs[0]).toMatchObject({ tier: 'associate', domain: 'other' });
+    expect(p.spirit.languages[0].id).not.toBe('<script>');
+    expect(p.spirit.languages[0]).toMatchObject({ name: '', level: 'B1' });
+    expect(p.spirit.books).toBeUndefined();
+    expect(p.spirit.chessPlatform).toBe('chesscom-rapid');
+    expect(p.spirit.chessRating).toBeUndefined();
   });
 
-  it('keeps the example intact', () => {
-    expect(normalizeProfile(JSON.parse(JSON.stringify(EXAMPLE)))).toEqual(EXAMPLE);
+  it('keeps every look option the pickers offer', () => {
+    const look = {
+      skin: SKINS.length - 1,
+      build: 'broad',
+      hair: HAIR_STYLES.at(-1)!.key,
+      hairColor: HAIR_COLORS.length - 1,
+      eyes: EYE_STYLES.at(-1)!.key,
+      eyeColor: EYE_COLORS.length - 1,
+      suit: SUIT_STYLES.at(-1)!.key,
+      suitColor: SUIT_COLORS.length - 1,
+      armor: ARMORS.at(-1)!.id,
+      weapon: WEAPONS.at(-1)!.id,
+    };
+    expect(normalizeProfile({ ...clone(EXAMPLE), look })!.look).toEqual(look);
+  });
+
+  it('converts first-version saves', () => {
+    const v1 = {
+      name: 'Sam',
+      sex: 'female',
+      age: 41,
+      heightCm: 168,
+      weightKg: 61,
+      bodyFatMode: 'estimate',
+      skin: '#4a2f20',
+      lifts: { bench: 55, squat: 90, deadlift: 115, pullups: 4 },
+      sports: [
+        { id: 'a', event: 'runMarathon', value: 4 * 3600 },
+        { id: 'b', event: 'runMarathon', value: 3 * 3600 + 50 * 60 },
+        { id: 'c', event: 'ftp', value: 190 },
+        { id: 'd', event: 'boulder', value: 4 },
+        { id: 'e', event: 'run5k', value: 5 },
+      ],
+      degree: 'doctorate',
+      extraDegrees: 1,
+      certs: [{ id: 'x', name: 'PMP', tier: 'professional', domain: 'project' }],
+      languages: [{ id: 'l', name: 'Polish', level: 'native' }],
+    };
+    const p = normalizeProfile(v1)!;
+    expect(p.v).toBe(2);
+    expect(p).toMatchObject({ name: 'Sam', sex: 'female', age: 41, heightCm: 168, weightKg: 61 });
+    expect(p.look.skin).toBe(SKINS.length - 1);
+    expect(p.body).toEqual({ bench: 55, squat: 90, deadlift: 115, pullups: 4, runMarathon: 3 * 3600 + 50 * 60, ftp: 190, bodyFatMode: 'none' });
+    expect(p.spirit).toMatchObject({ degree: 'doctorate', extraDegrees: 1 });
+    expect(p.spirit.certs).toHaveLength(1);
+    expect(p.spirit.languages[0].name).toBe('Polish');
+    expect(migrateV1({}).body).toEqual({ bodyFatMode: 'none' });
+    expect(nearestSkin('#e2b48c')).toBe(1);
+    expect(nearestSkin('nope')).toBe(DEFAULT_LOOK.skin);
+  });
+
+  it('limits leave room for world records', () => {
+    expect(LIMITS.runMarathon.min).toBeLessThan(2 * 3600 + 35);
+    expect(LIMITS.run5k.min).toBeLessThan(12 * 60 + 35);
+    expect(LIMITS.deadlift.max).toBeGreaterThan(501);
+  });
+});
+
+describe('share links', () => {
+  it('round-trips a profile through the link', () => {
+    const link = encodeShare(EXAMPLE);
+    expect(link).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(decodeShare('#' + link)).toEqual(EXAMPLE);
+  });
+
+  it('keeps non-Latin names intact', () => {
+    const p = { ...clone(EXAMPLE), name: 'Zoë 李' };
+    expect(decodeShare(encodeShare(p))!.name).toBe('Zoë 李');
+  });
+
+  it('ignores anything that is not a profile link', () => {
+    const broken = btoa('{"v":2,"name":').replace(/=+$/, '').padEnd(32, 'A');
+    for (const bad of ['', '#', '#top', '#abc', '#' + 'a'.repeat(30), '#' + '%%%'.repeat(10), '#' + broken]) expect(decodeShare(bad)).toBeNull();
+  });
+});
+
+describe('gear', () => {
+  it('each tier has one warrior and one mage armour, and a sword, staff and heavy weapon', () => {
+    TIERS.forEach((t) => {
+      expect(ARMORS.filter((a) => a.tier === t.key).map((a) => a.line).sort()).toEqual(['mage', 'warrior']);
+      expect(WEAPONS.filter((w) => w.tier === t.key).map((w) => w.kind).sort()).toEqual(['heavy', 'staff', 'sword']);
+    });
+    expect(new Set([...ARMORS.map((a) => a.id), ...WEAPONS.map((w) => w.id)]).size).toBe(ARMORS.length + WEAPONS.length);
+  });
+
+  it('locked choices fall back to the best unlocked item of the same kind', () => {
+    expect(resolveArmor('auto', 0)!.id).toBe('padded');
+    expect(resolveArmor('auto', 5)!.id).toBe('celestial');
+    expect(resolveArmor('plate', 1)!.id).toBe('leather');
+    expect(resolveArmor('runerobe', 2)!.id).toBe('battlerobe');
+    expect(resolveArmor('plate', 3)!.id).toBe('plate');
+    expect(resolveArmor('none', 5)).toBeNull();
+    expect(resolveArmor('unknown', 2)!.line).toBe('warrior');
+    expect(resolveWeapon('thunder', 5)!.id).toBe('thunder');
+    expect(resolveWeapon('thunder', 2)!.id).toBe('warhammer');
+    expect(resolveWeapon('auto', 0)!.kind).toBe('sword');
+    expect(resolveWeapon('none', 5)).toBeNull();
+    for (const a of ARMORS) expect(tierIndex(resolveArmor(a.id, 0)!.tier)).toBe(0);
+  });
+});
+
+describe('sprite', () => {
+  it('art maps are rectangular and use known symbols', () => {
+    for (const h of HAIR_STYLES) {
+      for (const part of [h.front, h.back]) {
+        if (!part) continue;
+        const width = part.map[0].length;
+        part.map.forEach((row, i) => {
+          expect(row.length, `${h.key} row ${i}`).toBe(width);
+          expect(row).toMatch(/^[.#hdDbsr]+$/);
+        });
+      }
+    }
+    for (const e of EYE_STYLES) for (const side of [e.left, e.right]) side.map.forEach((row) => expect(row.length, e.key).toBe(side.map[0].length));
+  });
+
+  it('every armour and weapon draws inside the canvas, still and animated', () => {
+    for (const a of ARMORS) {
+      for (const w of WEAPONS) {
+        for (const t of [0, 1234]) {
+          const { layer, armor, weapon } = renderSprite({ look: { ...DEFAULT_LOOK, armor: a.id, weapon: w.id }, unlocked: 5, t, motion: t > 0 });
+          expect(armor!.id).toBe(a.id);
+          expect(weapon!.id).toBe(w.id);
+          for (let i = 0; i < W; i++) {
+            expect(layer.has(i, H - 1), `${a.id}+${w.id} bottom`).toBe(false);
+            expect(layer.has(0, i), `${a.id}+${w.id} left`).toBe(false);
+            expect(layer.has(W - 1, i), `${a.id}+${w.id} right`).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  it('draws every look option', () => {
+    for (const hair of HAIR_STYLES)
+      for (const eyes of EYE_STYLES)
+        for (const build of ['slim', 'regular', 'broad'] as const) {
+          const { layer } = renderSprite({ look: { ...DEFAULT_LOOK, hair: hair.key, eyes: eyes.key, build }, unlocked: 0 });
+          let n = 0;
+          for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (layer.has(x, y)) n++;
+          expect(n).toBeGreaterThan(600);
+        }
   });
 });

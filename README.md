@@ -6,7 +6,7 @@ Live site: https://extaziik.github.io/everyday-workshop/
 
 | App | What it does | Open it |
 | --- | --- | --- |
-| [IRL Character](apps/irl-character) | Turns your real stats (body, lifts, sport results, degrees, certificates, languages) into a 3D character that levels up, and compares you with published world statistics. | [extaziik.github.io/everyday-workshop/irl-character](https://extaziik.github.io/everyday-workshop/irl-character/) |
+| [IRL Character](apps/irl-character) | Turns your real results (lifts, race times, push-ups, degrees, certificates, languages, books, chess) into a pixel-art RPG character. Each result shows where you stand worldwide, and your level unlocks armor and weapons from Novice to God. | [extaziik.github.io/everyday-workshop/irl-character](https://extaziik.github.io/everyday-workshop/irl-character/) |
 
 ## Publishing
 

@@ -1,5 +1,5 @@
 import type { Profile } from './types';
-import { normalizeProfile } from './example';
+import { normalizeProfile } from './profile';
 
 /** Profile → URL-safe base64 for a share link (the data lives in the link itself; nothing is uploaded). */
 export function encodeShare(p: Profile): string {

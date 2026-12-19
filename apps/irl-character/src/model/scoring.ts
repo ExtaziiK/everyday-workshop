@@ -1,156 +1,146 @@
-import type { AttrKey, Performance, Profile } from './types';
-import { bodyMetrics, buildScore, muscleBand, type BodyMetrics } from './body';
-import { EVENT_BY_KEY, scoreEvent, type EventResult, type SportEvent } from './events';
-import { DOMAIN_BY_KEY, dominantDomain, educationScore, expertiseScore, languageScore } from './mind';
-import { dots, scoreLifts, type LiftResult } from './strength';
-import { bestWithBreadth, blend, clamp } from './util';
+import type { Category, Profile, Scope, SubKey } from './types';
+import { BODY_SUBS, METRICS, SPIRIT_SUBS, SUB_LABEL, rankMetric, type MetricDef } from './metrics';
+import { scoreFromShare } from './stats';
+import { TIERS, tierIndexForLevel, type Tier } from './tiers';
 
-export interface Attribute {
-  key: AttrKey;
-  code: string;
-  label: string;
-  group: 'physique' | 'mind';
-  /** 0-100, or null when the person entered nothing for it. */
-  score: number | null;
+export interface MetricResult {
+  key: string;
+  sub: SubKey;
+  /** The compared number (body-weight multiple, seconds, points...). */
+  value: number;
+  /** Share of the comparison group doing at least as well. */
+  top: number;
+  /** 0-100, median 50. */
+  score: number;
+  scored: boolean;
 }
 
-export interface ScoredPerformance {
-  perf: Performance;
-  event: SportEvent;
-  result: EventResult;
+export interface SubResult {
+  key: SubKey;
+  category: Category;
+  label: string;
+  /** Null when nothing is filled in. */
+  score: number | null;
+  /** Top share of the best scored metric. */
+  top: number | null;
+  best: string | null;
+  metrics: MetricResult[];
 }
 
 export interface Sheet {
-  body: BodyMetrics;
-  muscleBand: string;
-  lifts: LiftResult[];
-  dots: number | null;
-  performances: ScoredPerformance[];
-  attributes: Attribute[];
-  physique: number;
-  mind: number;
+  scope: Scope;
+  metrics: Record<string, MetricResult>;
+  subs: Record<SubKey, SubResult>;
+  body: number;
+  spirit: number;
   overall: number;
   level: number;
-  /** Progress towards the next level, 0-1. */
+  /** Progress through the current level, 0-1. */
   progress: number;
-  rank: string;
+  tier: Tier;
+  tierIndex: number;
+  next: Tier | null;
   title: string;
+  /** How many of the ten subcategories have something in them. */
+  filled: number;
 }
 
-const ATTR_META: Record<AttrKey, { code: string; label: string; group: 'physique' | 'mind' }> = {
-  str: { code: 'STR', label: 'Strength', group: 'physique' },
-  end: { code: 'END', label: 'Endurance', group: 'physique' },
-  spd: { code: 'SPD', label: 'Speed', group: 'physique' },
-  bld: { code: 'BLD', label: 'Build', group: 'physique' },
-  skl: { code: 'SKL', label: 'Sport skill', group: 'physique' },
-  edu: { code: 'EDU', label: 'Education', group: 'mind' },
-  exp: { code: 'EXP', label: 'Expertise', group: 'mind' },
-  lng: { code: 'LNG', label: 'Languages', group: 'mind' },
+/** Weights for the five subcategories of a category, best first. Empty ones count as zero. */
+export const CATEGORY_WEIGHTS = [0.36, 0.24, 0.18, 0.13, 0.09];
+
+/** A subcategory scores its best metric plus a little for other strong ones (never less than the best). */
+export function subScore(scores: number[]): number | null {
+  if (!scores.length) return null;
+  const sorted = [...scores].sort((a, b) => b - a);
+  const bonus = Math.min(4, 0.05 * sorted.slice(1).reduce((acc, s) => acc + Math.max(0, s - 50), 0));
+  return Math.min(100, sorted[0] + bonus);
+}
+
+export function categoryScore(subs: Array<number | null>): number {
+  const sorted = subs.map((s) => s ?? 0).sort((a, b) => b - a);
+  return sorted.reduce((acc, s, i) => acc + s * (CATEGORY_WEIGHTS[i] ?? 0), 0);
+}
+
+/** Specialists are rewarded a little: the stronger side counts 60%. */
+export const overallScore = (body: number, spirit: number) => 0.6 * Math.max(body, spirit) + 0.4 * Math.min(body, spirit);
+
+export const CLASS_NAMES: Record<SubKey, string> = {
+  strength: 'Warrior',
+  endurance: 'Ranger',
+  stamina: 'Monk',
+  flexibility: 'Acrobat',
+  physique: 'Gladiator',
+  education: 'Scholar',
+  certifications: 'Artificer',
+  languages: 'Polyglot',
+  reading: 'Sage',
+  chess: 'Tactician',
 };
 
-export const PHYSIQUE_WEIGHTS = [0.6, 0.2, 0.1, 0.06, 0.04];
-export const MIND_WEIGHTS = [0.6, 0.25, 0.15];
+function evaluate(m: MetricDef, p: Profile, scope: Scope): MetricResult | null {
+  const v = m.value(p);
+  if (v == null || !Number.isFinite(v)) return null;
+  const shown = rankMetric(m, v, p, scope);
+  const forScore = m.scoreAt ? rankMetric(m, m.scoreAt(v, p.sex), p, scope) : shown;
+  return { key: m.key, sub: m.sub, value: v, top: shown.top, score: scoreFromShare(forScore.mid), scored: m.scored };
+}
 
-const RANKS: Array<[number, string]> = [
-  [90, 'Legend'],
-  [75, 'Master'],
-  [60, 'Elite'],
-  [45, 'Veteran'],
-  [30, 'Adept'],
-  [15, 'Novice'],
-  [0, 'Rookie'],
-];
-
-export const rankFor = (level: number) => RANKS.find(([min]) => level >= min)?.[1] ?? 'Rookie';
-
-const NOUN: Record<AttrKey, string> = {
-  str: 'Titan',
-  end: 'Ranger',
-  spd: 'Sprinter',
-  bld: 'Colossus',
-  skl: 'Ace',
-  edu: 'Scholar',
-  exp: 'Specialist',
-  lng: 'Polyglot',
-};
-
-const ADJ: Record<AttrKey, string> = {
-  str: 'Iron',
-  end: 'Tireless',
-  spd: 'Swift',
-  bld: 'Sculpted',
-  skl: 'Deft',
-  edu: 'Learned',
-  exp: 'Certified',
-  lng: 'Worldly',
-};
-
-export function scoreProfile(p: Profile): Sheet {
-  const body = bodyMetrics(p);
-  const lifts = scoreLifts(p.lifts, p.weightKg, p.sex, p.age);
-  const { squat, bench, deadlift } = p.lifts;
-  const total = squat && bench && deadlift ? squat + bench + deadlift : null;
-
-  const performances: ScoredPerformance[] = [];
-  for (const perf of p.sports) {
-    const event = EVENT_BY_KEY[perf.event];
-    if (!event) continue;
-    const result = scoreEvent(event, perf.value, p.sex, p.age, p.weightKg);
-    if (result) performances.push({ perf, event, result });
+export function scoreProfile(p: Profile, scope: Scope = 'world'): Sheet {
+  const metrics: Record<string, MetricResult> = {};
+  for (const m of METRICS) {
+    const r = evaluate(m, p, scope);
+    if (r) metrics[m.key] = r;
   }
-  const byAttr = (a: string) => performances.filter((s) => s.event.attr === a).map((s) => s.result.score);
 
-  const scores: Record<AttrKey, number | null> = {
-    str: lifts.length ? lifts.reduce((a, l) => a + l.score, 0) / lifts.length : null,
-    end: bestWithBreadth(byAttr('end')),
-    spd: bestWithBreadth(byAttr('spd')),
-    bld: buildScore(body, p.sex),
-    skl: bestWithBreadth(byAttr('skl')),
-    edu: p.degree === 'none' && !p.extraDegrees ? null : educationScore(p.degree, p.extraDegrees),
-    exp: expertiseScore(p.certs),
-    lng: languageScore(p.languages),
+  const subs = {} as Record<SubKey, SubResult>;
+  const build = (key: SubKey, category: Category) => {
+    const list = METRICS.filter((m) => m.sub === key)
+      .map((m) => metrics[m.key])
+      .filter((r): r is MetricResult => !!r);
+    const scored = list.filter((r) => r.scored);
+    const best = scored.length ? scored.reduce((a, b) => (b.score > a.score ? b : a)) : null;
+    subs[key] = {
+      key,
+      category,
+      label: SUB_LABEL[key],
+      score: subScore(scored.map((r) => r.score)),
+      top: best ? best.top : null,
+      best: best ? best.key : null,
+      metrics: list,
+    };
   };
+  BODY_SUBS.forEach((s) => build(s.key, 'body'));
+  SPIRIT_SUBS.forEach((s) => build(s.key, 'spirit'));
 
-  const attributes: Attribute[] = (Object.keys(ATTR_META) as AttrKey[]).map((key) => ({
-    key,
-    ...ATTR_META[key],
-    score: scores[key] == null ? null : Math.round(scores[key] as number),
-  }));
+  const body = categoryScore(BODY_SUBS.map((s) => subs[s.key].score));
+  const spirit = categoryScore(SPIRIT_SUBS.map((s) => subs[s.key].score));
+  const overall = overallScore(body, spirit);
+  const level = Math.max(1, Math.min(99, Math.floor(overall)));
+  const progress = level >= 99 ? 1 : overall < 1 ? 0 : overall - Math.floor(overall);
+  const tierIndex = tierIndexForLevel(level);
 
-  const physique = blend([scores.str, scores.end, scores.spd, scores.bld, scores.skl], PHYSIQUE_WEIGHTS);
-  const mind = blend([scores.edu, scores.exp, scores.lng], MIND_WEIGHTS);
-  const overall = 0.65 * Math.max(physique, mind) + 0.35 * Math.min(physique, mind);
-  const level = clamp(Math.floor(overall), 1, 100);
+  const ranked = (cat: Category) =>
+    Object.values(subs)
+      .filter((s) => s.category === cat && s.score != null)
+      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))[0];
+  const topBody = ranked('body');
+  const topSpirit = ranked('spirit');
+  const pair = [topBody, topSpirit].filter((s): s is SubResult => !!s).sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  const title = pair.length ? pair.map((s) => CLASS_NAMES[s.key]).join('-') : 'Wanderer';
 
   return {
+    scope,
+    metrics,
+    subs,
     body,
-    muscleBand: muscleBand(body.ffmi, p.sex),
-    lifts,
-    dots: total ? dots(total, p.weightKg, p.sex) : null,
-    performances,
-    attributes,
-    physique,
-    mind,
+    spirit,
     overall,
     level,
-    progress: level >= 100 ? 1 : clamp(overall - Math.floor(overall), 0, 1),
-    rank: rankFor(level),
-    title: classTitle(attributes, p),
+    progress,
+    tier: TIERS[tierIndex],
+    tierIndex,
+    next: TIERS[tierIndex + 1] ?? null,
+    title,
+    filled: Object.values(subs).filter((s) => s.score != null).length,
   };
-}
-
-/** "Adjective Noun" from the two strongest attributes, e.g. "Tireless Titan". */
-export function classTitle(attributes: Attribute[], p: Profile): string {
-  // Only attributes that stand out name the class; an ordinary build is not "Colossus".
-  const ranked = attributes
-    .filter((a) => (a.score ?? 0) >= 20 && (a.key !== 'bld' || (a.score ?? 0) >= 45))
-    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
-  if (!ranked.length) return 'Wanderer';
-  const noun = (k: AttrKey) => {
-    if (k !== 'exp') return NOUN[k];
-    const d = dominantDomain(p.certs);
-    return d ? DOMAIN_BY_KEY[d].title : NOUN.exp;
-  };
-  const [first, second] = ranked;
-  return second ? `${ADJ[second.key]} ${noun(first.key)}` : noun(first.key);
 }
