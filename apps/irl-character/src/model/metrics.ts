@@ -573,7 +573,7 @@ export const METRICS: MetricDef[] = [
   {
     key: 'degrees',
     sub: 'education',
-    label: 'Degrees and diplomas',
+    label: 'Degrees after school',
     scored: true,
     perBand: false,
     value: (p) => {

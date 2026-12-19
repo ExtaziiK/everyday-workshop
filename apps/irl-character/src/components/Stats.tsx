@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { BodyInputs, BodySub, Cert, CertTier, Profile, Scope, SpiritInputs, SpiritSub, SubKey } from '../model/types';
 import type { Sheet } from '../model/scoring';
-import { BANDS, BODY_SUBS, SPIRIT_SUBS, bandOf, bodyFat, ffmi } from '../model/metrics';
+import { BANDS, BODY_SUBS, SPIRIT_SUBS, bandOf, bodyFat, ffmi, totalDegrees } from '../model/metrics';
 import { CERT_CATALOG, CERT_TIERS, CHESS_PLATFORMS, DEGREES, LANG_LEVELS } from '../model/catalog';
 import { LIMITS } from '../model/profile';
 import { formatTop } from '../model/stats';
@@ -289,8 +289,12 @@ export function SpiritPanel({ profile, sheet, onChange, sub, onSub }: PanelProps
             <Row chip={chip('degree')}>
               <Select id="degree" label="Highest degree" value={s.degree ?? ''} empty="Not set" options={DEGREES.map((d) => ({ value: d.key, label: d.label }))} onChange={(v) => set({ degree: v || undefined })} />
             </Row>
-            <Row chip={chip('degrees')}>
+            <Row chip={<TopChip top={null} />}>
               <NumberField id="extraDegrees" label="Other degrees or diplomas" limit={LIMITS.extraDegrees} value={s.extraDegrees || undefined} placeholder="0" onChange={(v) => set({ extraDegrees: v ?? 0 })} />
+            </Row>
+            <Row chip={chip('degrees')} className="result">
+              <span className="result-label">Degrees after school</span>
+              <span className="result-value" id="degrees-total">{totalDegrees(profile)}</span>
             </Row>
           </>
         )}
